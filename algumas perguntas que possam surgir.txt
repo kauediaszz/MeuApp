@@ -1,0 +1,7 @@
+1. Qual é a distribuição do WSL e o caminho do executável do Kiro? kiro .
+2. A área de TI tem nível (júnior, pleno) e localidade preferida (remoto, Rio)? junior e pleno, vagas de front end backend devops e automação ou q.a 
+3. As frases de bom dia: quer uma lista própria por dia da semana ou posso sugerir? quero que vc crie as sugestões com base nos exemplos que eu tinha dado(me informe se não tem escrito em algum lugar isso
+4. O backend deve encerrar ao fechar a janela ou ficar residente?residente durante todo dia, assim se outroira eu fechar sem querer a aba eu não vou perder meus dados do dia( seria legal ter um botão bem especifico no dashboard falando"fechar o app por hoje"
+5. Prefere Edge ou Chrome para a janela --app?
+
+opera gx (é meu navegador padrão) mas para alguma automação pode fazer oq for melhor

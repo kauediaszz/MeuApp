@@ -1,0 +1,240 @@
+Spec do Protótipo: Dashboard & Automação Pessoal
+Spec em três partes (Requisitos, Design, Tarefas), pronta para ser usada como base de desenvolvimento, inclusive no Kiro.
+1. Escopo do Protótipo
+1.1 Objetivo
+Validar, em uma aplicação local para Windows, o fluxo completo: atalho na Área de Trabalho, rotinas de inicialização, dashboard animado com estética retrô e módulo de Check Diário com virada de dia.
+1.2 Dentro do escopo (MVP)
+• Atalho que inicia o backend e abre o dashboard em janela limpa (--app).
+• Saudação aleatória por dia da semana.
+• Abertura automática do Trello.
+• Pop-up de playlist e reprodução no Spotify Desktop via Python.
+• Agendamento (ao abrir, 12:00 e 16:00) e botão "Atualizar Agora".
+• Vagas de TI via Gemini e notícias por tópico (RSS).
+• Relógio, calendário e atalhos rápidos.
+• Módulo de Check Diário ("As de sempre" e "Tarefas de hoje") com persistência em tasks.json.
+1.3 Fora do escopo (por ora)
+• Autenticação, multiusuário e acesso remoto.
+• Execução em macOS/Linux (Windows 10/11 apenas).
+• Execuções acumuladas de cron quando o PC estiver desligado.
+• Controles avançados do Spotify (fila, volume, etc.).
+1.4 Premissas
+• Spotify Desktop instalado e logado, janela acessível à automação de UI.
+• Chave da Gemini API disponível em arquivo .env.
+• Node.js 20+, Python 3.11+ e Chrome ou Edge instalados.
+• Usuário único, uso local em localhost.
+2. Requisitos
+Critérios de aceite no formato EARS ("Quando... o sistema deve...").
+R1. Inicialização via atalho
+História: como usuário, quero abrir tudo com um clique na Área de Trabalho.
+• R1.1 Quando o atalho for acionado, o sistema deve iniciar o backend Node.js em segundo plano, sem janela de console visível.
+• R1.2 Quando o backend estiver respondendo em /api/health, o sistema deve abrir o dashboard em janela sem barra de navegador (--app=http://localhost:PORT).
+• R1.3 Se o backend já estiver rodando, o sistema não deve iniciar uma segunda instância e deve apenas abrir a janela.
+• R1.4 Quando a janela do dashboard for fechada, o backend deve continuar ativo apenas se o usuário assim configurar; por padrão, deve encerrar.
+R2. Saudação de Bom Dia
+História: como usuário, quero uma frase motivacional diferente a cada dia.
+• R2.1 Quando o dashboard abrir, o sistema deve exibir um pop-up com frase sorteada de um conjunto associado ao dia da semana.
+• R2.2 Quando o usuário clicar no bloco de saudação, o sistema deve sortear e exibir outra frase.
+• R2.3 O pop-up deve abrir com animação "snap" e ter botão de fechar (X).
+R3. Trello automático
+• R3.1 Quando o app inicializar, o sistema deve abrir a URL https://trello.com/b/NT3o0efL/projetos no navegador padrão.
+• R3.2 O sistema não deve reabrir o Trello nas execuções do cron (apenas na inicialização).
+R4. Spotify Desktop
+História: como usuário, quero escolher a playlist do dia e iniciar a reprodução sem usar o navegador.
+• R4.1 Quando o dashboard abrir, o sistema deve exibir pop-up solicitando o nome exato da playlist, pré-preenchido com a última usada.
+• R4.2 Quando o usuário confirmar, o backend deve executar o script Python passando o nome literal da playlist.
+• R4.3 O script deve focar a janela do Spotify Desktop (ou abri-lo, se estiver fechado), buscar a playlist pelo nome e iniciar a reprodução.
+• R4.4 Se a playlist não for encontrada ou o Spotify não responder em 20 s, o sistema deve exibir erro claro no dashboard sem travar a interface.
+• R4.5 O dashboard deve ter um controle rápido para trocar a playlist do dia a qualquer momento.
+R5. Agendamento
+• R5.1 O sistema deve executar a rotina de coleta (vagas e notícias) ao abrir o app, às 12:00 e às 16:00 (fuso America/Sao_Paulo).
+• R5.2 Se o PC estiver desligado em um horário agendado, o sistema não deve executar o horário perdido nem acumular execuções.
+• R5.3 O botão "Atualizar Agora" deve disparar a mesma rotina manualmente e exibir estado de carregamento e horário da última atualização.
+• R5.4 Se uma execução já estiver em andamento, o sistema deve ignorar novos disparos até que ela termine.
+R6. Vagas de TI (Gemini)
+• R6.1 O sistema deve chamar a Gemini API com prompt estruturado que exija resposta em JSON (título, empresa, local, modalidade, link, resumo).
+• R6.2 O backend deve validar o JSON recebido; se inválido, deve tentar uma nova chamada uma vez e, em falha, manter o último resultado válido em cache.
+• R6.3 O dashboard deve exibir as vagas em lista animada, com link externo para cada uma.
+• R6.4 O perfil de busca (área, nível, localidade) deve ser configurável em arquivo de config.
+R7. Notícias
+• R7.1 O sistema deve buscar notícias por tópico: UFC, Fórmula 1, Manchester United, Flamengo, Rio de Janeiro e Concursos públicos para TI.
+• R7.2 Cada tópico deve ter uma ou mais fontes RSS configuráveis; itens devem ser deduplicados e ordenados por data.
+• R7.3 O dashboard deve exibir os tópicos em abas com transição animada (layoutId) e cards com título, fonte, data e link.
+• R7.4 Se uma fonte falhar, as demais devem continuar sendo exibidas e a aba afetada deve indicar o problema.
+R8. Tela principal
+• R8.1 O dashboard deve exibir relógio em tempo real, data e calendário do mês com o dia atual destacado.
+• R8.2 Deve exibir janelas para: Saudação, Vagas, Notícias, Spotify, Atalhos Rápidos e Check Diário.
+• R8.3 Atalhos web: Gmail, LinkedIn, Trello, Notion, GitHub (abrem em nova aba do navegador padrão).
+• R8.4 Atalhos locais: Kiro e Terminal Ubuntu (WSL), executados pelo backend via child_process, com caminhos configuráveis.
+R9. Identidade visual e motion
+• R9.1 Fundo azul cobalto #0A47A9 com grid quadriculado; superfícies #F4F4F6; contornos pretos de 2–3 px.
+• R9.2 Toda janela deve ter barra de título com controles (—, □, X) e rodapé estilizado.
+• R9.3 Pop-ups devem usar snap rápido; botões devem ter resposta física ao clique (translate + sombra dura).
+• R9.4 Cards devem entrar em cascata (stagger) com spring.
+• R9.5 O sistema deve respeitar prefers-reduced-motion, reduzindo animações.
+R10. Check Diário: "As de sempre"
+• R10.1 O usuário deve poder adicionar, remover e marcar itens fixos.
+• R10.2 Ao marcar um item, o sistema deve aplicar riscado animado e mudança de cor.
+• R10.3 Na virada de dia, o sistema deve desmarcar todos os itens, mantendo os textos.
+R11. Check Diário: "Tarefas de hoje"
+• R11.1 O usuário deve poder criar tarefas por input rápido (Enter para adicionar) e marcá-las como concluídas.
+• R11.2 Na virada de dia, tarefas concluídas devem ser removidas da lista do dia.
+• R11.3 Na virada de dia, tarefas não concluídas devem ser transferidas para o novo dia com carriedOver = true e selo visual discreto.
+• R11.4 A transição de reset e transporte deve ser animada.
+R12. Virada de dia e persistência
+• R12.1 O backend deve comparar a data atual com lastActiveDate ao iniciar e à meia-noite (cron); se diferente, deve executar a virada uma única vez (idempotente).
+• R12.2 Se o app ficar vários dias sem abrir, a virada deve ser aplicada uma vez, sem repetir pendências.
+• R12.3 Toda alteração deve ser persistida em tasks.json com escrita atômica (arquivo temporário + rename).
+• R12.4 Se tasks.json estiver ausente ou corrompido, o sistema deve criar um novo com estrutura vazia e preservar o arquivo antigo como .bak.
+Requisitos não funcionais
+• RNF1 Tempo do clique no atalho até o dashboard visível: até 5 s, sem contar chamadas externas.
+• RNF2 O dashboard deve renderizar com dados em cache enquanto as chamadas externas carregam.
+• RNF3 Segredos (chave Gemini) apenas em .env, nunca no frontend.
+• RNF4 O servidor deve escutar somente em 127.0.0.1.
+• RNF5 Logs em arquivo local com rotação simples.
+3. Design Técnico
+3.1 Arquitetura
+[Atalho .lnk] -> start.bat/.vbs -> Node/Express (127.0.0.1:3000)
+                                     |-- node-cron (12:00, 16:00, 00:00)
+                                     |-- Serviço Gemini (vagas)
+                                     |-- Serviço RSS (notícias)
+                                     |-- Serviço Tasks (tasks.json)
+                                     |-- child_process -> spotify.py (pywinauto)
+                                     |-- child_process -> Kiro / wsl.exe
+                                     '-- Serve o build do React (Vite)
+[Chrome/Edge --app] <-> React + framer-motion (HTTP + SSE)
+3.2 Estrutura de pastas
+dashboard/
+  start.bat / start.vbs
+  server/
+    index.js
+    config.js            # perfil de vagas, feeds, caminhos
+    routes/ (health, refresh, jobs, news, spotify, tasks, shortcuts)
+    services/ (gemini.js, rss.js, tasks.js, scheduler.js, launcher.js)
+    data/ (tasks.json, cache.json)
+    scripts/spotify.py
+    .env
+  client/
+    src/
+      components/ (Window, Clock, Calendar, Greeting, Jobs, News,
+                   SpotifyPopup, Shortcuts, DailyCheck)
+      hooks/ (useRefresh, useTasks)
+      styles/ (tokens.css, retro.css)
+      App.jsx
+3.3 Modelos de dados
+tasks.json
+{
+  "lastActiveDate": "2026-12-14",
+  "recurringTasks": [{ "id": "uuid", "title": "Estudar", "completed": false }],
+  "dailyTasks": [{ "id": "uuid", "title": "Enviar CV", "completed": false, "carriedOver": false }]
+}
+cache.json
+{
+  "updatedAt": "ISO-8601",
+  "jobs": [{ "title": "", "company": "", "location": "", "mode": "", "url": "", "summary": "" }],
+  "news": { "UFC": [{ "title": "", "source": "", "publishedAt": "", "url": "" }] },
+  "lastPlaylist": ""
+}
+3.4 API do backend
+Método
+Rota
+Função
+GET
+/api/health
+Verifica se o backend está no ar
+GET
+/api/dashboard
+Retorna o cache (vagas, notícias, updatedAt)
+POST
+/api/refresh
+Dispara a rotina manualmente ("Atualizar Agora")
+GET
+/api/events
+SSE: avisa o frontend quando a coleta termina ou falha
+POST
+/api/spotify/play
+Body { playlist }; executa o script Python
+GET
+/api/tasks
+Retorna o estado (aplicando a virada se necessário)
+POST
+/api/tasks/recurring
+Adiciona item fixo
+DELETE
+/api/tasks/recurring/:id
+Remove item fixo
+POST
+/api/tasks/daily
+Adiciona tarefa do dia
+PATCH
+/api/tasks/:type/:id
+Alterna completed
+POST
+/api/shortcuts/:key
+Abre Kiro ou WSL
+3.5 Lógica de virada de dia
+rollover(state, today):
+  if state.lastActiveDate == today: return state
+  state.recurringTasks.forEach(t => t.completed = false)
+  state.dailyTasks = state.dailyTasks
+      .filter(t => !t.completed)
+      .map(t => ({ ...t, carriedOver: true }))
+  state.lastActiveDate = today
+  return save(state)
+A função é chamada em GET /api/tasks, na inicialização e no cron das 00:00. É idempotente, então chamadas repetidas não duplicam efeitos. A data deve ser calculada no fuso America/Sao_Paulo.
+3.6 Agendamento
+• node-cron com timezone: 'America/Sao_Paulo' nas expressões 0 12 * * *, 0 16 * * * e 0 0 * * * (virada).
+• Execução na abertura chamada diretamente no boot.
+• Nenhum mecanismo de catch-up: cron em memória já satisfaz R5.2.
+• Trava (mutex) em memória para evitar execuções concorrentes (R5.4).
+3.7 Serviço Gemini
+• Chamada REST ao endpoint generateContent com chave via header ou query a partir do .env.
+• Prompt com instruções de papel, filtros do perfil e saída JSON estrita (usar responseMimeType: application/json com schema, se disponível).
+• Nota: o modelo não tem acesso garantido a vagas em tempo real; para o protótipo, habilitar grounding com busca, se disponível no plano, e sinalizar na UI que as vagas são sugestões a conferir. Registrar como risco (seção 5).
+3.8 Automação do Spotify (spotify.py)
+• Entrada: nome da playlist via argumento.
+• Fluxo: localizar a janela com pywinauto (backend uia), trazê-la ao foco, acionar a busca (Ctrl+K), digitar o nome, selecionar a playlist nos resultados e acionar "Play".
+• Fallback com pyautogui para teclas se o UIA não expor os controles.
+• Saída: código 0 e JSON { ok: true }, ou código ≠ 0 e { ok: false, error }; timeout de 20 s no child_process.
+• Limitação: automação de UI é frágil a mudanças do Spotify e exige a janela visível; o nome é sanitizado antes de ser passado ao script (sem execução via shell).
+3.9 Frontend
+• Componente Window: barra de título (—, □, X), corpo e rodapé; props title, onClose, children; animação de entrada por variants.
+• Motion: AnimatePresence para pop-ups (snap: spring rígido, duração curta); layoutId no indicador da aba ativa de notícias; staggerChildren nas listas; whileTap nos botões; riscado animado no checkbox via scaleX em um pseudo-elemento ou SVG pathLength.
+• Estado: React Query ou fetch + hooks simples; SSE para atualização após o refresh.
+• Design tokens: --cobalt: #0A47A9, --paper: #F4F4F6, --ink: #000, --border: 3px solid var(--ink), --shadow: 4px 4px 0 var(--ink).
+3.10 Inicialização no Windows
+• start.vbs executa start.bat em modo oculto.
+• start.bat: verifica /api/health; se offline, roda node server/index.js; aguarda o health e abre msedge.exe --app=http://localhost:3000 (ou Chrome).
+• Atalho .lnk na Área de Trabalho apontando para o .vbs, com ícone próprio.
+3.11 Tratamento de erros
+• Falhas de Gemini, RSS e Spotify são isoladas e nunca derrubam o dashboard.
+• Cada janela mostra estado vazio, carregando ou erro com botão "Tentar de novo".
+• Logs de erro em server/logs/app.log.
+3.12 Testes
+• Unitários (Vitest/Jest): rollover (mesmo dia, dia seguinte, vários dias depois, arquivo vazio e corrompido), parser do JSON do Gemini, deduplicação de RSS.
+• Integração: rotas de tasks com tasks.json temporário.
+• Manual: checklist de fumaça do atalho, Spotify e animações.
+Definição de pronto do protótipo
+• Clicar no atalho abre o dashboard, o Trello e o pop-up de playlist.
+• Vagas e notícias carregam e atualizam nos horários e pelo botão.
+• O Check Diário preserva estado entre sessões e faz a virada corretamente (testada simulando troca de data).
+• Falha de qualquer integração não quebra a tela.
+5. Riscos e Pontos em Aberto
+Item
+Risco ou dúvida
+Mitigação sugerida
+Spotify via UI
+Automação frágil a atualizações e foco da janela
+Spike na Fase 6; manter fallback manual (abrir o app e exibir o nome da playlist)
+Vagas via Gemini
+Podem ser desatualizadas ou inventadas
+Usar grounding com busca, exibir aviso, validar links
+RSS
+Nem todo tópico tem feed estável
+Usar Google News RSS por consulta como alternativa
+Cron com PC desligado
+Comportamento desejado: não acumular
+Já atendido por cron em memória
+Caminhos locais
+Kiro e WSL variam por máquina
+Configurar em config.js
+você deve resolver isso ou trazer como tarefa depois de criar todo o mvp

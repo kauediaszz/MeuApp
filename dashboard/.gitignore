@@ -1,0 +1,9 @@
+node_modules/
+client/dist/
+.env
+.venv/
+__pycache__/
+server/logs/
+server/data/*.json
+server/data/*.bak
+server/data/*.tmp

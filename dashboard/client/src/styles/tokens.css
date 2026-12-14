@@ -1,0 +1,18 @@
+:root {
+  --cobalt: #0a47a9;
+  --cobalt-dark: #073377;
+  --paper: #f4f4f6;
+  --ink: #000;
+  --border: 3px solid var(--ink);
+  --border-thin: 2px solid var(--ink);
+  --shadow: 4px 4px 0 var(--ink);
+  --shadow-sm: 2px 2px 0 var(--ink);
+  --radius: 14px;
+  --ok: #1f8a3b;
+  --warn: #ffd400;
+  --danger: #d62828;
+  --grid: 24px;
+
+  --font-display: 'Space Mono', ui-monospace, 'Courier New', monospace;
+  --font-body: 'Bricolage Grotesque Variable', 'Segoe UI', system-ui, sans-serif;
+}

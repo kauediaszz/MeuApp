@@ -1,0 +1,124 @@
+Documentação Completa: Dashboard & Automação Pessoal
+1. Visão Geral
+Aplicação local acionada por um atalho na Área de Trabalho do Windows. Ao abrir, executa rotinas de coleta de dados, abre ferramentas/mídia e exibe um painel centralizado altamente animado que mistura estética retrô (janelas clássicas / Windows XP) com animações fluidas modernas.
+
+2. Identidade Visual, UI & Motion
+A. Estética & Referência Visual
+Estilo: Neo-Brutalism Retrô / Digitalism inspirado na apresentação enviada (Gray Blue and Black Digitalism).
+
+Cores & Superfícies: Fundo em Azul Cobalto (#0A47A9) com grid quadriculado, contraste em Off-White/Cinza Claro (#F4F4F6), contornos pretos marcadas e blocos em formato de janela clássica (—, □, X e barras inferiores estilizadas).
+
+B. Animações com Motion (framer-motion)
+Vibe Retrô (Windows XP / Clássico): Pop-ups e diálogos abrindo com snap rápido, bordas sólidas e botões com resposta física ao clique.
+
+Vibe Moderna (Fluida): Transições com layoutId entre abas de notícias, entrada em cascata (stagger) com mola (spring) nos cards e microinterações suaves.
+
+3. Funcionalidades & Automações
+A. Inicialização, Saudação e Cron
+Atalho na Área de Trabalho: Inicia o backend local e abre o dashboard como janela limpa (--app).
+
+Pop-up de Bom Dia (Motivação Aleatória): Sorteia frases diferentes conforme o dia da semana ao abrir ou clicar no bloco de saudação (ex.: "Bom dia, campeão!", "Ao seu dispor, meu mestre. Bom diaaa!", "O que temos pra hoje??? BOM DIAAA!").
+
+Trello: Abre automaticamente [https://trello.com/b/NT3o0efL/projetos](https://trello.com/b/NT3o0efL/projetos).
+
+Spotify Desktop (Python pywinauto / pyautogui):
+
+Abre um pop-up na tela perguntando o nome exato da playlist.
+
+O backend chama um script Python que foca/abre o app desktop do Spotify no Windows, busca pelo nome literal informado e inicia a reprodução sem passar pelo navegador.
+
+Agendamento (Cron):
+
+Roda ao abrir o app, às 12:00 e às 16:00.
+
+Se o PC estiver desligado, não executa no horário perdido nem acumula execuções.
+
+Inclui botão "Atualizar Agora" para rodar manualmente.
+
+B. Dados (Vagas & Notícias)
+Vagas de TI (Google Gemini API): Usa prompt estruturado para retornar vagas da sua área.
+
+Notícias (API / RSS): Filtra especificamente por:
+
+UFC
+
+Fórmula 1
+
+Manchester United
+
+Flamengo
+
+Rio de Janeiro
+
+Concursos públicos com vagas para TI
+
+C. Tela Principal (Dashboard)
+Relógio e Calendário: Data, calendário do mês e hora em tempo real.
+
+Vagas: Lista animada das vagas trazidas pelo Gemini.
+
+Notícias: Cards/abas divididos por tópico com links.
+
+Spotify: Pop-up inicial e controle rápido para trocar a playlist do dia.
+
+Atalhos Rápidos:
+
+Web: E-mail (Gmail), LinkedIn, Trello, Notion e GitHub.
+
+Sistema/Local: Kiro e Terminal Ubuntu (WSL).
+
+4. Stack Sugerida
+Frontend: React + Vite + CSS Customizado + framer-motion.
+
+Backend: Node.js + Express + node-cron + child_process.
+
+Automação Spotify Desktop: Python (pywinauto / pyautogui).
+
+APIs: Google Gemini REST API + API/RSS de notícias.
+
+Atalho: Script .bat / .vbs na Área de Trabalho.
+
+Adendo 01: Módulo de Check Diário (Rotina & Tarefas)
+1. Visão Geral
+Novo widget/janela no dashboard destinado ao acompanhamento diário de hábitos fixos e tarefas pontuais, com virada automática de dia (reset de rotina e transporte de pendências).
+
+2. Estrutura da Interface (UI & Motion)
+Formato: Janela clássica no padrão do dashboard (barra superior com controles —, □, X e bordas pretas marcadas).
+
+Layout Interno (2 Colunas):
+
+Coluna 1 — "As de sempre" (Rotina Fixa): Lista de hábitos/ações recorrentes do dia a dia (ex.: estudar, treinar, revisar vagas, etc.), com opção de adicionar/remover itens fixos.
+
+Coluna 2 — "Tarefas de hoje" (Pontuais): Campo de input rápido para anotar tarefas específicas do dia + lista de checkboxes.
+
+Animações (framer-motion):
+
+Efeito de strikethrough (riscado animado) e mudança de cor ao marcar um checkbox.
+
+Transição suave ao mover tarefas pendentes ou resetar a lista na virada do dia.
+
+3. Regras de Negócio & Virada de Dia
+A. Coluna "As de sempre" (Reset Diário)
+Você marca cada item uma única vez no dia.
+
+Ao virar o dia (00:00 ou na primeira abertura do app no novo dia): Todos os checkboxes dessa coluna são desmarcados automaticamente para recomeçar o ciclo, mantendo os textos dos itens intactos.
+
+B. Coluna "Tarefas de hoje" (Rollover de Pendências)
+Permite criar tarefas livres para o dia atual e dar check conforme concluir.
+
+Ao virar o dia:
+
+Tarefas concluídas (com check): São arquivadas/limpas da lista do dia.
+
+Tarefas não concluídas (sem check): São transferidas automaticamente para o dia seguinte (mantendo um selo visual discreto indicando que vieram do dia anterior, opcionalmente).
+
+4. Persistência & Implementação Técnica
+Armazenamento Local: Arquivo tasks.json gerenciado pelo backend Node.js (ou localStorage sincronizado com o servidor) guardando:
+
+lastActiveDate: Data da última verificação (YYYY-MM-DD).
+
+recurringTasks: Array com { id, title, completed }.
+
+dailyTasks: Array com { id, title, completed, carriedOver }.
+
+Gatilho de Virada: Executado automaticamente pelo backend sempre que a data atual for diferente de lastActiveDate (tanto ao abrir o app quanto via node-cron à meia-noite).
