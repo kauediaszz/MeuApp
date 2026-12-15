@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 
 const snap = { type: 'spring', stiffness: 900, damping: 32, mass: 0.6 };
@@ -11,7 +12,8 @@ export default function Popup({ title, onClose, children, width = 460, label }) 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  // Portal no body: o popup fica acima de todas as janelas, nao so da janela onde foi aberto.
+  return createPortal(
     <motion.div
       className="popup-overlay"
       initial={{ opacity: 0 }}
@@ -45,6 +47,7 @@ export default function Popup({ title, onClose, children, width = 460, label }) 
           <span>&gt;</span>
         </footer>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }

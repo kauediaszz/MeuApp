@@ -12,7 +12,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
  * Monta o app Express. Todas as dependencias chegam por parametro para
  * permitir testes com diretorios e servicos falsos.
  */
-export function createApp({ config, logger, bus = new EventEmitter(), cache, tasks, applied, board, teams, weather, media, refresher, boot, launcher, onShutdown, spotifyPlay }) {
+export function createApp({ config, logger, bus = new EventEmitter(), cache, tasks, applied, board, reminders, teams, weather, media, refresher, boot, launcher, onShutdown, spotifyPlay }) {
   const app = express();
   app.disable('x-powered-by');
   const allowedHosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`]);
@@ -45,10 +45,12 @@ export function createApp({ config, logger, bus = new EventEmitter(), cache, tas
     const onRefresh = (d) => send('refresh', d);
     const onTasks = (d) => send('tasks', d);
     const onMedia = (d) => send('media', d);
+    const onBoard = (d) => send('board', d);
     bus.on('boot', onBoot);
     bus.on('refresh', onRefresh);
     bus.on('tasks', onTasks);
     bus.on('media', onMedia);
+    bus.on('board', onBoard);
     send('boot', boot.getState());
     if (media) send('media', media.getState());
     send('refresh', { state: refresher.isRunning() ? 'start' : 'idle' });
@@ -59,6 +61,7 @@ export function createApp({ config, logger, bus = new EventEmitter(), cache, tas
       bus.off('refresh', onRefresh);
       bus.off('tasks', onTasks);
       bus.off('media', onMedia);
+      bus.off('board', onBoard);
     });
   });
 
@@ -119,6 +122,12 @@ export function createApp({ config, logger, bus = new EventEmitter(), cache, tas
   app.post('/api/board/labels', wrap(async (req, res) => res.status(201).json(await board.addLabel(req.body))));
   app.patch('/api/board/labels/:id', wrap(async (req, res) => res.json(await board.updateLabel(req.params.id, req.body))));
   app.delete('/api/board/labels/:id', wrap(async (req, res) => res.json(await board.removeLabel(req.params.id))));
+
+  // ---------- lembretes do calendario ----------
+  app.get('/api/reminders', wrap(async (req, res) => res.json(await reminders.list())));
+  app.post('/api/reminders', wrap(async (req, res) => res.status(201).json(await reminders.add(req.body))));
+  app.patch('/api/reminders/:id', wrap(async (req, res) => res.json(await reminders.update(req.params.id, req.body))));
+  app.delete('/api/reminders/:id', wrap(async (req, res) => res.json(await reminders.remove(req.params.id))));
 
   // ---------- candidaturas (checks nas vagas + historico) ----------
   app.get('/api/applied', wrap(async (req, res) => res.json({ items: await applied.list() })));

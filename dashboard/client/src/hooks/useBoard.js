@@ -12,13 +12,13 @@ export function applyMove(cards, id, column, index) {
   if (pos < target.length) at = rest.indexOf(target[pos]);
   else if (target.length) at = rest.indexOf(target[target.length - 1]) + 1;
   else at = rest.length;
-  rest.splice(at, 0, { ...card, column });
+  rest.splice(at, 0, card.column === column ? card : { ...card, column, columnSince: new Date().toISOString() });
   return rest;
 }
 
 /** Quadro Kanban. Mover e otimista (a tela responde na hora); o servidor confirma ou corrige. */
 export function useBoard() {
-  const [board, setBoard] = useState({ columns: [], labels: [], palette: [], cards: [] });
+  const [board, setBoard] = useState({ columns: [], archive: null, archiveAfterDays: 5, labels: [], palette: [], cards: [] });
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(null);
 

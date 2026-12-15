@@ -6,6 +6,7 @@ import { useDashboard } from './hooks/useDashboard.js';
 import { useTasks } from './hooks/useTasks.js';
 import { useApplied } from './hooks/useApplied.js';
 import { useBoard } from './hooks/useBoard.js';
+import { useReminders } from './hooks/useReminders.js';
 import { useExternalLinks } from './hooks/useExternalLinks.js';
 import { useAppFullscreen } from './hooks/useFullscreen.js';
 import { useServerEvents } from './hooks/useServerEvents.js';
@@ -66,6 +67,7 @@ export default function App() {
   const tasks = useTasks();
   const applied = useApplied();
   const board = useBoard();
+  const reminders = useReminders();
   useExternalLinks();
   const appFullscreen = useAppFullscreen();
   const [media, setMedia] = useState(null);
@@ -73,6 +75,7 @@ export default function App() {
     onRefresh: dash.onRefreshEvent,
     onTasks: tasks.load,
     onMedia: setMedia,
+    onBoard: board.reload,
   });
 
   // ---- tela de carregamento ----
@@ -161,7 +164,7 @@ export default function App() {
               </Window>
 
               <Window id="clock" title={TITLES.clock} area="clock" controls="right">
-                <ClockCalendar />
+                <ClockCalendar reminders={reminders} />
               </Window>
 
               <Window id="jobs" title={TITLES.jobs} area="jobs" controls="dots" bodyClassName="scroll">

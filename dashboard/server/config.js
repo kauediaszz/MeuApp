@@ -29,7 +29,7 @@ export function loadConfig(overrides = {}, env = process.env) {
     host: '127.0.0.1', // RNF4: somente loopback
     port: toInt(env.PORT, 3000),
     timezone: env.TZ_NAME || 'America/Sao_Paulo',
-    dataDir: path.join(ROOT, 'server', 'data'),
+    dataDir: env.DATA_DIR ? path.resolve(env.DATA_DIR) : path.join(ROOT, 'server', 'data'),
     logDir: path.join(ROOT, 'server', 'logs'),
     clientDist: path.join(ROOT, 'client', 'dist'),
 
@@ -38,6 +38,9 @@ export function loadConfig(overrides = {}, env = process.env) {
     // Navegador para os links externos do painel. Vazio = o padrao do Windows (hoje: Opera GX).
     // Para fixar o Opera GX: EXTERNAL_BROWSER=C:\Users\<voce>\AppData\Local\Programs\Opera GX\opera.exe
     externalBrowser: (env.EXTERNAL_BROWSER || '').trim(),
+
+    // Dias em Finalizado ate o card ir sozinho para Concluidos.
+    board: { archiveAfterDays: Math.max(1, toInt(env.ARCHIVE_AFTER_DAYS, 5)) },
 
     boot: {
       // 0 = espera tudo terminar (versao final). >0 = libera a tela apos N ms (testes).

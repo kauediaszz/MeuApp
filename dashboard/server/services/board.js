@@ -11,6 +11,15 @@ export const DEFAULT_COLUMNS = [
 ];
 export const COLUMNS = DEFAULT_COLUMNS;
 
+/**
+ * Concluidos: arquivo dos cards ja feitos. Coluna fixa (nao pode ser renomeada, movida nem excluida).
+ * Cards que ficam ARCHIVE_AFTER_DAYS dias em "Finalizado" (id "done") vao para ca sozinhos.
+ */
+export const ARCHIVE = { id: 'archive', title: 'Concluídos' };
+export const DONE_ID = 'done';
+export const DEFAULT_ARCHIVE_AFTER_DAYS = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** Cores das etiquetas (cada etiqueta usa uma; novas pegam a primeira ainda livre). */
 export const PALETTE = [
   { key: 'green', hex: '#61BD4F', ink: '#000000' },
@@ -80,6 +89,8 @@ function resolveLabels(board, ids) {
   return [...new Set(ids)].filter((id) => known.has(id)).slice(0, MAX_CARD_LABELS);
 }
 
+const isoOrNull = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : null);
+
 /** Le o arquivo (inclusive o formato antigo, so com cards) e devolve um quadro consistente. */
 function normalize(raw) {
   if (!Array.isArray(raw?.cards)) return null;
@@ -88,7 +99,7 @@ function normalize(raw) {
   if (Array.isArray(raw.columns)) {
     const seen = new Set();
     for (const c of raw.columns) {
-      if (!c || typeof c.id !== 'string' || seen.has(c.id)) continue;
+      if (!c || typeof c.id !== 'string' || c.id === ARCHIVE.id || seen.has(c.id)) continue;
       const title = oneLine(c.title, 40);
       if (!title) continue;
       seen.add(c.id);
@@ -96,7 +107,7 @@ function normalize(raw) {
     }
   }
   if (columns.length === 0) columns = DEFAULT_COLUMNS.map((c) => ({ ...c }));
-  const columnIds = new Set(columns.map((c) => c.id));
+  const columnIds = new Set([...columns.map((c) => c.id), ARCHIVE.id]);
 
   const labels = [];
   if (Array.isArray(raw.labels)) {
@@ -119,6 +130,8 @@ function normalize(raw) {
     } catch {
       /* prazo invalido no arquivo: ignora o prazo */
     }
+    const createdAt = isoOrNull(c.createdAt) ?? new Date(0).toISOString();
+    const updatedAt = isoOrNull(c.updatedAt) ?? createdAt;
     board.cards.push({
       id: c.id,
       title: oneLine(c.title, 120),
@@ -128,18 +141,39 @@ function normalize(raw) {
       labels: resolveLabels(board, Array.isArray(c.labels) ? c.labels.filter((x) => typeof x === 'string') : []),
       // Card numa coluna que nao existe mais vai para a primeira, em vez de sumir.
       column: columnIds.has(c.column) ? c.column : columns[0].id,
-      createdAt: typeof c.createdAt === 'string' ? c.createdAt : new Date(0).toISOString(),
-      updatedAt: typeof c.updatedAt === 'string' ? c.updatedAt : new Date(0).toISOString(),
+      createdAt,
+      updatedAt,
+      // Quando entrou na coluna atual (base dos 5 dias em "Finalizado"). Cards antigos usam a ultima edicao.
+      columnSince: isoOrNull(c.columnSince) ?? updatedAt,
     });
   }
   return board;
 }
 
 /**
+ * Arquiva os cards de "Finalizado" que estao la ha `days` dias ou mais. Devolve quantos foram.
+ * Idempotente: depois de arquivado o card ja nao esta mais em "Finalizado".
+ */
+export function sweepArchive(board, nowMs, days = DEFAULT_ARCHIVE_AFTER_DAYS) {
+  if (!board.columns.some((c) => c.id === DONE_ID) || !(days > 0)) return 0;
+  const stamp = new Date(nowMs).toISOString();
+  let moved = 0;
+  for (const card of board.cards) {
+    if (card.column !== DONE_ID) continue;
+    if (nowMs - Date.parse(card.columnSince) < days * DAY_MS) continue;
+    card.column = ARCHIVE.id;
+    card.columnSince = stamp;
+    moved += 1;
+  }
+  return moved;
+}
+
+/**
  * Quadro Kanban (board.json): colunas, etiquetas e cards. A ordem dos cards dentro de cada coluna
  * e a ordem do array `cards`. Escrita atomica e em fila, como as tarefas e as candidaturas.
+ * A coluna "Concluidos" (arquivo) existe sempre, alem das colunas do usuario.
  */
-export function createBoardStore({ file, now = () => new Date(), logger }) {
+export function createBoardStore({ file, now = () => new Date(), logger, archiveAfterDays = DEFAULT_ARCHIVE_AFTER_DAYS }) {
   let queue = Promise.resolve();
   const enqueue = (fn) => {
     const p = queue.then(fn);
@@ -160,7 +194,7 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
     return emptyBoard();
   }
 
-  const view = (b) => ({ columns: b.columns, labels: b.labels, palette: PALETTE, cards: b.cards });
+  const view = (b) => ({ columns: b.columns, archive: ARCHIVE, archiveAfterDays, labels: b.labels, palette: PALETTE, cards: b.cards });
   const findCard = (b, id) => {
     const card = b.cards.find((c) => c.id === id);
     if (!card) throw new NotFoundError('Card não encontrado.');
@@ -176,15 +210,18 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
     if (!l) throw new NotFoundError('Etiqueta não encontrada.');
     return l;
   };
+  // Destino valido de um card: coluna do usuario ou o arquivo.
   const needColumn = (b, id) => {
-    if (!b.columns.some((c) => c.id === id)) throw new ValidationError('Coluna inválida.');
+    if (id !== ARCHIVE.id && !b.columns.some((c) => c.id === id)) throw new ValidationError('Coluna inválida.');
   };
 
-  /** Executa `mutate` sobre o quadro e salva quando houve mudanca. */
+  /** Executa `mutate` sobre o quadro e salva se houve mudanca (ou se o arquivamento automatico agiu). */
   function transact(mutate) {
     return enqueue(async () => {
       const board = await load();
-      const changed = mutate ? mutate(board) !== false : false;
+      const archived = sweepArchive(board, now().getTime(), archiveAfterDays);
+      if (archived) logger?.info(`${archived} card(s) de "Finalizado" arquivado(s) em Concluídos.`);
+      const changed = (mutate ? mutate(board) !== false : false) || archived > 0;
       if (changed) await atomicWriteJson(file, board);
       return view(board);
     });
@@ -192,6 +229,15 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
 
   return {
     get: () => transact(null),
+
+    /** Aplica o arquivamento automatico e diz quantos cards foram arquivados (usado na virada do dia). */
+    sweep: () =>
+      enqueue(async () => {
+        const board = await load();
+        const archived = sweepArchive(board, now().getTime(), archiveAfterDays);
+        if (archived) await atomicWriteJson(file, board);
+        return archived;
+      }),
 
     // ---------- cards ----------
     add: (input, columnId = 'todo') =>
@@ -202,7 +248,7 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
         if (board.cards.length >= MAX_CARDS) throw new ValidationError('Limite de cards atingido.');
         const ts = now().toISOString();
         const fields = cleanFields(input);
-        board.cards.push({ id: randomUUID(), ...fields, labels: resolveLabels(board, fields.labels), column: target, createdAt: ts, updatedAt: ts });
+        board.cards.push({ id: randomUUID(), ...fields, labels: resolveLabels(board, fields.labels), column: target, createdAt: ts, updatedAt: ts, columnSince: ts });
       }),
 
     update: (id, input) =>
@@ -219,7 +265,7 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
         board.cards = board.cards.filter((c) => c.id !== id);
       }),
 
-    /** Move para `columnId` na posicao `index` dentro daquela coluna (0 = topo). */
+    /** Move para `columnId` (ou para Concluidos) na posicao `index` dentro daquela coluna (0 = topo). */
     move: (id, columnId, index) =>
       transact((board) => {
         needColumn(board, columnId);
@@ -235,7 +281,11 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
         else at = board.cards.length;
         const moved = card.column !== columnId;
         card.column = columnId;
-        if (moved) card.updatedAt = now().toISOString();
+        if (moved) {
+          const ts = now().toISOString();
+          card.updatedAt = ts;
+          card.columnSince = ts; // recomeca a contagem dos dias na nova coluna
+        }
         board.cards.splice(at, 0, card);
       }),
 
@@ -269,8 +319,9 @@ export function createBoardStore({ file, now = () => new Date(), logger }) {
         if (board.columns.length <= 1) throw new ValidationError('O quadro precisa de pelo menos uma coluna.');
         board.columns = board.columns.filter((c) => c.id !== id);
         const fallback = board.columns[0].id;
+        const ts = now().toISOString();
         const orphans = board.cards.filter((c) => c.column === id);
-        board.cards = [...board.cards.filter((c) => c.column !== id), ...orphans.map((c) => ({ ...c, column: fallback, updatedAt: now().toISOString() }))];
+        board.cards = [...board.cards.filter((c) => c.column !== id), ...orphans.map((c) => ({ ...c, column: fallback, updatedAt: ts, columnSince: ts }))];
       }),
 
     // ---------- etiquetas ----------

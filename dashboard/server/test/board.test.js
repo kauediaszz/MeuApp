@@ -99,9 +99,9 @@ describe('board store', () => {
   });
 
   it('descarta cards sem id e resgata card de coluna inexistente na primeira coluna (sem perder dados)', async () => {
-    await fs.writeFile(file, JSON.stringify({ cards: [{ id: 'a', title: 'Bom', column: 'done', dueDate: 'lixo' }, { id: 'b', title: 'Coluna ruim', column: 'zzz' }, { title: 'sem id', column: 'todo' }] }));
+    await fs.writeFile(file, JSON.stringify({ cards: [{ id: 'a', title: 'Bom', column: 'doing', dueDate: 'lixo' }, { id: 'b', title: 'Coluna ruim', column: 'zzz' }, { title: 'sem id', column: 'todo' }] }));
     const b = await store().get();
-    expect(b.cards.map((c) => [c.title, c.column])).toEqual([['Bom', 'done'], ['Coluna ruim', 'todo']]);
+    expect(b.cards.map((c) => [c.title, c.column])).toEqual([['Bom', 'doing'], ['Coluna ruim', 'todo']]);
     expect(b.cards[0]).toMatchObject({ dueDate: '', labels: [] });
   });
 
@@ -214,6 +214,95 @@ describe('board store', () => {
       await expect(s.addLabel({ name: 'x', color: 'azul-bebe' })).rejects.toThrow(/Cor/);
       await expect(s.updateLabel('nao-existe', { name: 'x' })).rejects.toThrow(/Etiqueta não encontrada/);
       await expect(s.removeLabel('nao-existe')).rejects.toThrow(/Etiqueta não encontrada/);
+    });
+  });
+
+  describe('Concluidos (arquivo automatico)', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    let clock;
+    const timed = (days) => createBoardStore({ file, now: () => new Date(clock), archiveAfterDays: days });
+    beforeEach(() => {
+      clock = Date.parse('2026-03-01T12:00:00Z');
+    });
+
+    it('a visao traz o arquivo fora de columns', async () => {
+      const b = await store().get();
+      expect(b.archive).toEqual({ id: 'archive', title: 'Conclu\u00eddos' });
+      expect(b.archiveAfterDays).toBe(5);
+      expect(b.columns.some((c) => c.id === 'archive')).toBe(false);
+    });
+
+    it('arquiva o card que ficou 5 dias em Finalizado e nao antes', async () => {
+      const s = timed();
+      await s.add({ title: 'feito' }, 'done');
+      await s.add({ title: 'outro' }, 'doing');
+      clock += 5 * DAY - 1000;
+      expect(titles(await s.get(), 'archive')).toEqual([]);
+      clock += 1000;
+      const b = await s.get();
+      expect(titles(b, 'archive')).toEqual(['feito']);
+      expect(titles(b, 'done')).toEqual([]);
+      expect(titles(b, 'doing')).toEqual(['outro']);
+    });
+
+    it('so mexe em Finalizado e e idempotente', async () => {
+      const s = timed();
+      await s.add({ title: 'feito' }, 'done');
+      await s.add({ title: 'fazendo' }, 'doing');
+      clock += 30 * DAY;
+      expect(await s.sweep()).toBe(1);
+      expect(await s.sweep()).toBe(0);
+      expect(titles(await s.get(), 'doing')).toEqual(['fazendo']);
+    });
+
+    it('editar o card nao reinicia a contagem, mover para fora e de volta reinicia', async () => {
+      const s = timed();
+      const { cards } = await s.add({ title: 'feito' }, 'done');
+      clock += 4 * DAY;
+      await s.update(cards[0].id, { title: 'feito 2' });
+      clock += 1 * DAY;
+      expect(titles(await s.get(), 'archive')).toEqual(['feito 2']);
+
+      const s2 = timed();
+      await fs.rm(file);
+      const c = (await s2.add({ title: 'volta' }, 'done')).cards[0];
+      clock += 4 * DAY;
+      await s2.move(c.id, 'doing', 0);
+      await s2.move(c.id, 'done', 0);
+      clock += 4 * DAY;
+      expect(titles(await s2.get(), 'done')).toEqual(['volta']);
+    });
+
+    it('arquivo sem columnSince usa a ultima edicao', async () => {
+      const old = new Date(clock - 6 * DAY).toISOString();
+      await fs.writeFile(file, JSON.stringify({ cards: [{ id: 'a', title: 'antigo', column: 'done', createdAt: old, updatedAt: old }] }));
+      expect(titles(await timed().get(), 'archive')).toEqual(['antigo']);
+    });
+
+    it('move manual para Concluidos e de volta; coluna invalida segue recusada', async () => {
+      const s = store();
+      const c = (await s.add({ title: 'x' })).cards[0];
+      expect(titles(await s.move(c.id, 'archive', 0), 'archive')).toEqual(['x']);
+      expect(titles(await s.move(c.id, 'todo', 0), 'todo')).toEqual(['x']);
+      await expect(s.move(c.id, 'nope', 0)).rejects.toThrow(/Coluna inv/);
+    });
+
+    it('excluir coluna nao arquiva os cards e o arquivo nao pode virar coluna do usuario', async () => {
+      const s = timed();
+      const col = (await s.addColumn('Extra')).columns.at(-1);
+      await s.add({ title: 'no extra' }, col.id);
+      clock += 10 * DAY;
+      const b = await s.removeColumn(col.id);
+      expect(titles(b, 'archive')).toEqual([]);
+      expect(b.cards).toHaveLength(1);
+      await fs.writeFile(file, JSON.stringify({ columns: [{ id: 'archive', title: 'Fake' }, { id: 'a', title: 'A' }], cards: [] }));
+      expect((await s.get()).columns.map((x) => x.id)).toEqual(['a']);
+    });
+
+    it('sem coluna Finalizado nada e arquivado', async () => {
+      const s = timed();
+      await fs.writeFile(file, JSON.stringify({ columns: [{ id: 'a', title: 'A' }], cards: [{ id: '1', title: 't', column: 'a', createdAt: new Date(0).toISOString() }] }));
+      expect(await s.sweep()).toBe(0);
     });
   });
 

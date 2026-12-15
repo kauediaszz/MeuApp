@@ -14,7 +14,7 @@ const tagColor = (name) => (name ? `hsl(${hueOf(name.toLowerCase())} 75% 78%)` :
 const stripeColor = (name) => (name ? `hsl(${hueOf(name.toLowerCase())} 70% 45%)` : '#9a9aa6');
 
 // Cor do titulo de cada coluna: as 4 originais tem cor fixa, as criadas ganham uma estavel pelo id.
-const DEFAULT_COL = { todo: '#444444', doing: '#0a47a9', review: '#a86a00', done: '#1f8a3b' };
+const DEFAULT_COL = { todo: '#444444', doing: '#0a47a9', review: '#a86a00', done: '#1f8a3b', archive: '#6b6b78' };
 const colColor = (col) => DEFAULT_COL[col.id] ?? `hsl(${hueOf(col.id)} 60% 32%)`;
 
 const todayStr = () => {
@@ -22,10 +22,16 @@ const todayStr = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const fmtDue = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}`;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const fmtDay = (iso) => { const d = new Date(iso); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
+/** Dias que faltam para o card de Finalizado ir para Concluidos (minimo 1). */
+const daysToArchive = (card, days) => Math.max(1, Math.ceil((Date.parse(card.columnSince) + days * DAY_MS - Date.now()) / DAY_MS));
+const ARCHIVE_KEY = 'meuapp.archiveOpen';
+const readArchiveOpen = () => { try { return localStorage.getItem(ARCHIVE_KEY) === '1'; } catch { return false; } };
 
 function dueState(card) {
   if (!card.dueDate) return '';
-  if (card.column === 'done') return 'done';
+  if (card.column === 'done' || card.column === 'archive') return 'done';
   const t = todayStr();
   if (card.dueDate < t) return 'late';
   if (card.dueDate === t) return 'today';
@@ -313,7 +319,7 @@ function CardForm({ card, columns, defaultColumn, clients, labels, palette, onCr
  * O <li> e comum (nao motion) porque, em componentes motion, onDragStart/onDragEnd sao do gesto
  * de arrastar do framer-motion, nao os eventos nativos do HTML5. A animacao fica no <div> de dentro.
  */
-function Card({ card, columns, cardLabels, palette, dragging, onDragStart, onDragEnd, onEdit, onMove }) {
+function Card({ card, columns, archiveDays, cardLabels, palette, dragging, onDragStart, onDragEnd, onEdit, onMove }) {
   const idx = columns.findIndex((c) => c.id === card.column);
   const due = dueState(card);
   return (
@@ -340,6 +346,8 @@ function Card({ card, columns, cardLabels, palette, dragging, onDragStart, onDra
           </div>
         )}
         {card.description && <p className="kcard-desc">{card.description}</p>}
+        {card.column === 'archive' && card.columnSince && <p className="kcard-note">Arquivado em {fmtDay(card.columnSince)}</p>}
+        {card.column === 'done' && card.columnSince && archiveDays > 0 && (() => { const n = daysToArchive(card, archiveDays); return <p className="kcard-note">Arquiva em {n} {n === 1 ? 'dia' : 'dias'}</p>; })()}
         <div className="kcard-actions">
           <button type="button" className="kbtn" aria-label="Mover para a coluna anterior" title="Mover para a esquerda" disabled={idx <= 0} onClick={() => onMove(card, columns[idx - 1].id)}>◀</button>
           <button type="button" className="kbtn" aria-label="Mover para a próxima coluna" title="Mover para a direita" disabled={idx >= columns.length - 1} onClick={() => onMove(card, columns[idx + 1].id)}>▶</button>
@@ -355,7 +363,10 @@ function Card({ card, columns, cardLabels, palette, dragging, onDragStart, onDra
  * prazo e arrastar e soltar (HTML5) com linha de destino. Botoes ◀ ▶ fazem o mesmo para teclado e toque.
  */
 export default function Kanban({ board }) {
-  const { columns, cards, labels, palette, loaded, error } = board;
+  const { columns, archive, archiveAfterDays, cards, labels, palette, loaded, error } = board;
+  const allCols = useMemo(() => (archive ? [...columns, archive] : columns), [columns, archive]);
+  const [archiveOpen, setArchiveOpen] = useState(readArchiveOpen);
+  const toggleArchive = () => setArchiveOpen((v) => { const n = !v; try { localStorage.setItem(ARCHIVE_KEY, n ? '1' : '0'); } catch { /* sem storage */ } return n; });
   const [filter, setFilter] = useState(null); // cliente: null = todos
   const [labelFilter, setLabelFilter] = useState(null); // id da etiqueta
   const [editor, setEditor] = useState(null); // { card } | { column }
@@ -411,7 +422,10 @@ export default function Kanban({ board }) {
     const id = dragId || e.dataTransfer.getData('text/plain');
     const index = indexFromPointer(columnId, e.clientY);
     endDrag();
-    if (id) board.move(id, columnId, filtering ? indexAmongAll(columnId, index, id) : index);
+    if (!id) return;
+    // Concluidos e mostrado do mais recente para o mais antigo: a posicao do soltar nao vale ali.
+    if (columnId === 'archive') board.move(id, columnId, undefined);
+    else board.move(id, columnId, filtering ? indexAmongAll(columnId, index, id) : index);
   }
 
   // Com filtro ativo, "index" conta so os cards visiveis; converte para a posicao real na coluna.
@@ -477,18 +491,28 @@ export default function Kanban({ board }) {
 
       {loaded && (
         <div className="kcols">
-          {columns.map((col) => {
-            const colCards = cards.filter((c) => c.column === col.id);
+          {allCols.map((col) => {
+            const isArchive = col.id === 'archive';
+            const collapsed = isArchive && !archiveOpen;
+            let colCards = cards.filter((c) => c.column === col.id);
+            if (isArchive) colCards = [...colCards].sort((a, b) => Date.parse(b.columnSince) - Date.parse(a.columnSince));
             const shown = colCards.filter(visible);
             return (
-              <section key={col.id} className={`kcol ${over?.column === col.id ? 'is-over' : ''}`} style={{ '--col': colColor(col) }} aria-label={col.title} onDragOver={(e) => onDragOver(e, col.id)} onDrop={(e) => onDrop(e, col.id)} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setOver(null)}>
+              <section key={col.id} className={`kcol ${isArchive ? 'kcol--archive' : ''} ${collapsed ? 'is-collapsed' : ''} ${over?.column === col.id ? 'is-over' : ''}`} style={{ '--col': colColor(col) }} aria-label={col.title} onDragOver={(e) => onDragOver(e, col.id)} onDrop={(e) => onDrop(e, col.id)} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setOver(null)}>
                 <header className="kcol-head">
-                  <h3 title={col.title}>{col.title}</h3>
+                  {isArchive ? (
+                    <button type="button" className="kcol-toggle" aria-expanded={archiveOpen} title={archiveOpen ? 'Recolher Conclu\u00eddos' : 'Abrir Conclu\u00eddos'} onClick={toggleArchive}>
+                      <span aria-hidden="true">{archiveOpen ? '\u25BE' : '\u25B8'}</span> {col.title}
+                    </button>
+                  ) : (
+                    <h3 title={col.title}>{col.title}</h3>
+                  )}
                   <span className="kcount">{filtering ? `${shown.length}/${colCards.length}` : colCards.length}</span>
-                  <button type="button" className="kbtn" aria-label={`Editar a coluna ${col.title}`} title="Editar coluna" onClick={() => setColEditor({ id: col.id })}>✎</button>
-                  <button type="button" className="kbtn" aria-label={`Novo card em ${col.title}`} title="Adicionar card" onClick={() => setEditor({ column: col.id })}>+</button>
+                  {!isArchive && <button type="button" className="kbtn" aria-label={`Editar a coluna ${col.title}`} title="Editar coluna" onClick={() => setColEditor({ id: col.id })}>✎</button>}
+                  {!isArchive && <button type="button" className="kbtn" aria-label={`Novo card em ${col.title}`} title="Adicionar card" onClick={() => setEditor({ column: col.id })}>+</button>}
                 </header>
-                <ul className="kcol-body" ref={(el) => { bodies.current[col.id] = el; }}>
+                {collapsed && <p className="kcol-hint">{colCards.length === 0 ? 'Nenhum card arquivado' : 'Clique para ver os cards'}</p>}
+                {!collapsed && <ul className="kcol-body" ref={(el) => { bodies.current[col.id] = el; }}>
                   <AnimatePresence initial={false}>
                     {(() => {
                       // A linha de destino entra antes do k-esimo card que NAO esta sendo arrastado.
@@ -504,7 +528,8 @@ export default function Kanban({ board }) {
                           <Card
                             key={card.id}
                             card={card}
-                            columns={columns}
+                            columns={allCols}
+                            archiveDays={archiveAfterDays}
                             palette={palette}
                             cardLabels={(card.labels ?? []).map((id) => labelsById.get(id)).filter(Boolean)}
                             dragging={dragId === card.id}
@@ -520,9 +545,9 @@ export default function Kanban({ board }) {
                     })()}
                   </AnimatePresence>
                   {shown.length === 0 && over?.column !== col.id && (
-                    <li className="kempty">{filtering ? 'Nenhum card neste filtro' : 'Arraste um card para cá ou use +'}</li>
+                    <li className="kempty">{filtering ? 'Nenhum card neste filtro' : isArchive ? `Cards ficam aqui ${archiveAfterDays} dias depois de Finalizado` : 'Arraste um card para cá ou use +'}</li>
                   )}
-                </ul>
+                </ul>}
               </section>
             );
           })}
@@ -535,7 +560,7 @@ export default function Kanban({ board }) {
           <CardForm
             key={editor.card?.id ?? 'novo'}
             card={editor.card}
-            columns={columns}
+            columns={allCols}
             defaultColumn={editor.column ?? columns[0]?.id}
             clients={clients}
             labels={labels}

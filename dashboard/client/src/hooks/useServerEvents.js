@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
 /** Conexao SSE com o backend: boot, coleta (refresh) e virada de dia (tasks). */
-export function useServerEvents({ onRefresh, onTasks, onMedia }) {
+export function useServerEvents({ onRefresh, onTasks, onMedia, onBoard }) {
   const [boot, setBoot] = useState(null);
   const [connected, setConnected] = useState(false);
-  const handlers = useRef({ onRefresh, onTasks, onMedia });
-  handlers.current = { onRefresh, onTasks, onMedia };
+  const handlers = useRef({ onRefresh, onTasks, onMedia, onBoard });
+  handlers.current = { onRefresh, onTasks, onMedia, onBoard };
 
   useEffect(() => {
     const es = new EventSource('/api/events');
@@ -33,6 +33,10 @@ export function useServerEvents({ onRefresh, onTasks, onMedia }) {
     es.addEventListener('media', (e) => {
       const d = parse(e);
       if (d) handlers.current.onMedia?.(d);
+    });
+    es.addEventListener('board', (e) => {
+      const d = parse(e);
+      if (d) handlers.current.onBoard?.(d);
     });
     return () => es.close();
   }, []);

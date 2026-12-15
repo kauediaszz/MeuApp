@@ -7,6 +7,7 @@ import { createCacheStore } from './services/cache.js';
 import { createTasksStore } from './services/tasks.js';
 import { createAppliedStore } from './services/applied.js';
 import { createBoardStore } from './services/board.js';
+import { createRemindersStore } from './services/reminders.js';
 import { createTeamsService } from './services/espn.js';
 import { createWeatherService } from './services/weather.js';
 import { createMediaService } from './services/media.js';
@@ -27,14 +28,15 @@ const tasks = createTasksStore({
   onRollover: () => bus.emit('tasks', { state: 'rollover' }),
 });
 const applied = createAppliedStore({ file: path.join(config.dataDir, 'applied.json'), logger });
-const board = createBoardStore({ file: path.join(config.dataDir, 'board.json'), logger });
+const reminders = createRemindersStore({ file: path.join(config.dataDir, 'reminders.json'), logger });
+const board = createBoardStore({ file: path.join(config.dataDir, 'board.json'), logger, archiveAfterDays: config.board.archiveAfterDays });
 const teams = createTeamsService({ config, logger });
 const weather = createWeatherService({ config, logger });
 const media = createMediaService({ config, bus, logger });
 const refresher = createRefresher({ config, cache, bus, logger });
 const launcher = createLauncher({ config, logger });
 const boot = createBoot({ config, bus, cache, tasks, refresher, logger });
-const scheduler = createScheduler({ config, refresher, tasks, bus, logger });
+const scheduler = createScheduler({ config, refresher, tasks, board, bus, logger });
 
 let server;
 function shutdown() {
@@ -45,7 +47,7 @@ function shutdown() {
   setTimeout(() => process.exit(0), 1500).unref();
 }
 
-const app = createApp({ config, logger, bus, cache, tasks, applied, board, teams, weather, media, refresher, boot, launcher, onShutdown: shutdown });
+const app = createApp({ config, logger, bus, cache, tasks, applied, board, reminders, teams, weather, media, refresher, boot, launcher, onShutdown: shutdown });
 
 server = app.listen(config.port, config.host, () => {
   logger.info(`Meuapp rodando em http://${config.host}:${config.port}`);

@@ -4,7 +4,7 @@ import cron from 'node-cron';
  * Agendamento em memoria (R5.1, R5.2, R12.1). Sem catch-up: se o PC estiver
  * desligado no horario, nada roda depois. A coleta ao abrir fica no boot.
  */
-export function createScheduler({ config, refresher, tasks, bus, logger, cronImpl = cron }) {
+export function createScheduler({ config, refresher, tasks, board, bus, logger, cronImpl = cron }) {
   const jobs = [];
   const opts = { timezone: config.timezone };
 
@@ -21,6 +21,12 @@ export function createScheduler({ config, refresher, tasks, bus, logger, cronImp
             bus.emit('tasks', { state: 'rollover' });
           } catch (err) {
             logger.error('Virada de dia (cron) falhou', err);
+          }
+          try {
+            const count = (await board?.sweep()) ?? 0;
+            if (count > 0) bus.emit('board', { state: 'archived', count });
+          } catch (err) {
+            logger.error('Arquivamento em Conclu\u00eddos (cron) falhou', err);
           }
         },
         opts,
