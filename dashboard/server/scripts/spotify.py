@@ -4,19 +4,31 @@ Uso: python spotify.py "Nome exato da playlist"
 Saida: uma linha JSON. {"ok": true} ou {"ok": false, "error": "..."}
 Codigo de saida 0 em sucesso, diferente de 0 em falha.
 
-Fluxo (spec 3.8): achar/abrir a janela -> foco -> Ctrl+K -> digitar o nome ->
-escolher a playlist nos resultados -> clicar em Play. Se o UIA nao expuser os
-controles, cai para teclas via pyautogui.
+Como funciona (testado no Spotify em portugues):
+  1. Acha a janela do Spotify (abre o app se estiver fechado). Se estiver minimizada, restaura:
+     minimizado o Chromium nao expoe a arvore de acessibilidade.
+  2. Espera a arvore carregar (ela monta depois do primeiro acesso).
+  3. Biblioteca (painel da esquerda): cada item tem um botao "Tocar <nome>". Se existir, aciona
+     esse botao direto (InvokePattern), sem digitar e sem busca. Funciona mesmo para itens
+     que estao fora da area visivel da lista.
+  4. Se nao estiver na biblioteca: usa a busca ("O que voce quer ouvir?"), digita o nome e aciona
+     o botao "Tocar <nome>" do resultado.
+  5. Se a janela estava minimizada, minimiza de novo (a musica continua tocando).
 
-AVISO: automacao de UI e fragil a mudancas do Spotify (ver riscos da spec).
+AVISO: automacao de UI depende da interface do Spotify (ver riscos da spec).
 """
 import json
 import os
+import re
 import sys
 import time
 
-DEADLINE = time.monotonic() + 18  # abaixo do timeout de 20 s do backend
-PLAY_NAMES = {"play", "tocar", "reproduzir"}
+DEADLINE = time.monotonic() + 23  # abaixo do timeout do backend (25 s)
+
+# Prefixo do botao de tocar em cada idioma do Spotify.
+PLAY_PREFIX = r"(?:Tocar|Play|Reproducir|Reproduzir)"
+PAUSE_NAMES = {"pausar", "pause", "pausa"}
+SEARCH_NAMES = ("o que você quer ouvir", "what do you want to play", "¿qué quieres reproducir")
 
 
 class SpotifyAutomationError(Exception):
@@ -27,9 +39,9 @@ def left():
     return DEADLINE - time.monotonic()
 
 
-def check_time():
+def check_time(msg="O Spotify não respondeu a tempo."):
     if left() <= 0:
-        raise SpotifyAutomationError("O Spotify não respondeu a tempo.")
+        raise SpotifyAutomationError(msg)
 
 
 def find_spotify_window():
@@ -38,9 +50,8 @@ def find_spotify_window():
 
     for win in Desktop(backend="uia").windows(class_name="Chrome_WidgetWin_1"):
         try:
-            if psutil.Process(win.process_id()).name().lower() == "spotify.exe":
-                if win.window_text():  # ignora janelas auxiliares sem titulo
-                    return win
+            if psutil.Process(win.process_id()).name().lower() == "spotify.exe" and win.window_text():
+                return win
         except Exception:
             continue
     return None
@@ -49,7 +60,7 @@ def find_spotify_window():
 def get_window():
     win = find_spotify_window()
     if win:
-        return win
+        return win, False
     try:
         os.startfile("spotify:")  # abre o app desktop se estiver fechado
     except OSError as exc:
@@ -58,93 +69,158 @@ def get_window():
         time.sleep(0.8)
         win = find_spotify_window()
         if win:
-            time.sleep(1.5)  # deixa a UI terminar de carregar
-            return win
+            time.sleep(2.0)  # deixa a UI terminar de carregar
+            return win, False
     raise SpotifyAutomationError("O Spotify não abriu a tempo. Verifique se está instalado e logado.")
 
 
-def focus(win):
+def buttons(win):
+    """Todos os botoes da janela (nome, wrapper). Leitura de nome e uma chamada COM por elemento."""
+    out = []
     try:
-        if win.is_minimized():
-            win.restore()
-        win.set_focus()
+        items = win.descendants(control_type="Button")
     except Exception:
-        import pyautogui
+        return out
+    for b in items:
+        try:
+            out.append(((b.element_info.name or "").strip(), b))
+        except Exception:
+            continue
+    return out
 
-        rect = win.rectangle()
-        pyautogui.click(rect.left + 20, rect.top + 10)
-    time.sleep(0.4)
+
+def wait_ready(win):
+    """Espera a interface (botao Voltar/Back e a busca) aparecer na arvore de acessibilidade."""
+    while left() > 0:
+        try:
+            names = [n.lower() for n, _ in buttons(win)]
+        except Exception:
+            names = []
+        if any(n in ("voltar", "back", "atrás") for n in names) and len(names) > 20:
+            return
+        time.sleep(0.6)
+    raise SpotifyAutomationError("A interface do Spotify não carregou. Deixe o app aberto e logado.")
 
 
-def paste_text(text):
+def find_play_button(win, name, exact_only=False):
+    """Botao 'Tocar <name>'. Preferencia: nome exato; senao 'Tocar <name> de <autor>' (resultados de busca)."""
+    exact = re.compile(rf"^{PLAY_PREFIX}\s+{re.escape(name)}$", re.IGNORECASE)
+    loose = re.compile(rf"^{PLAY_PREFIX}\s+{re.escape(name)}(?:\s+de\s+.+|\s+by\s+.+)?$", re.IGNORECASE)
+    items = buttons(win)
+    for n, b in items:
+        if exact.match(n):
+            return b
+    if not exact_only:
+        for n, b in items:
+            if loose.match(n):
+                return b
+    return None
+
+
+def press(button):
+    """Aciona o botao sem depender de ele estar visivel; cai no clique real se o padrao nao existir."""
+    try:
+        button.invoke()
+        return
+    except Exception:
+        pass
+    try:
+        button.scroll_into_view()
+    except Exception:
+        pass
+    button.click_input()
+
+
+def is_playing(win):
+    return any(n.lower() in PAUSE_NAMES for n, _ in buttons(win))
+
+
+def search_and_play(win, name):
     import pyautogui
     import pyperclip
 
-    pyperclip.copy(text)  # colar preserva acentos e caracteres especiais
-    pyautogui.hotkey("ctrl", "v")
-
-
-def click_by_name(win, names, control_types, exact=True):
-    """Procura um controle pelo nome. Retorna True se clicou."""
-    wanted = {n.casefold() for n in names}
-    for ctype in control_types:
+    pyautogui.FAILSAFE = False
+    combo = None
+    for c in win.descendants(control_type="ComboBox"):
         try:
-            candidates = win.descendants(control_type=ctype)
+            if any(s in (c.element_info.name or "").lower() for s in SEARCH_NAMES):
+                combo = c
+                break
         except Exception:
             continue
-        for c in candidates:
-            try:
-                text = (c.window_text() or "").strip().casefold()
-            except Exception:
-                continue
-            if not text:
-                continue
-            if (exact and text in wanted) or (not exact and any(w in text for w in wanted)):
-                c.click_input()
-                return True
-    return False
-
-
-def play(playlist):
-    import pyautogui
-
-    pyautogui.FAILSAFE = False
-    win = get_window()
-    focus(win)
-    check_time()
-
-    # Busca global
-    pyautogui.hotkey("ctrl", "k")
-    time.sleep(0.5)
+    if combo is None:
+        raise SpotifyAutomationError("Não achei a busca do Spotify.")
+    combo.click_input()
+    time.sleep(0.3)
     pyautogui.hotkey("ctrl", "a")
-    paste_text(playlist)
-    time.sleep(1.2)
+    pyperclip.copy(name)  # colar preserva acentos
+    pyautogui.hotkey("ctrl", "v")
+    time.sleep(0.8)
     pyautogui.press("enter")
-    time.sleep(1.8)
-    check_time()
+    # Resultados chegam de forma assincrona: tenta por ate ~8 s.
+    end = min(time.monotonic() + 8, DEADLINE)
+    while time.monotonic() < end:
+        btn = find_play_button(win, name)
+        if btn is not None:
+            return btn
+        time.sleep(0.7)
+    return None
 
-    # Escolhe a playlist pelo nome exato (UIA); senao tenta o primeiro resultado por teclado.
-    found = click_by_name(win, [playlist], ["Hyperlink", "ListItem", "Text", "Button"], exact=True)
-    if not found:
-        found = click_by_name(win, [playlist], ["Hyperlink", "ListItem", "Text", "Button"], exact=False)
-    if not found:
-        raise SpotifyAutomationError(f'Playlist "{playlist}" não encontrada nos resultados.')
-    time.sleep(1.5)
-    check_time()
 
-    # Botao Play da pagina da playlist
-    if not click_by_name(win, PLAY_NAMES, ["Button"], exact=False):
-        # Fallback por teclado: foca a pagina e usa Espaco para tocar/pausar.
-        pyautogui.press("space")
+def play(name):
+    win, _ = get_window()
+    was_minimized = False
+    try:
+        was_minimized = win.is_minimized()
+        if was_minimized:
+            win.restore()
+        time.sleep(0.8)
+        wait_ready(win)
+        check_time()
+
+        # 1) Biblioteca: botao "Tocar <nome>" exato. A lista pode demorar um instante para carregar.
+        btn = None
+        end = min(time.monotonic() + 4, DEADLINE - 10)
+        while btn is None:
+            btn = find_play_button(win, name, exact_only=True)
+            if btn is not None or time.monotonic() >= end:
+                break
+            time.sleep(0.6)
+        source = "biblioteca"
+        # 2) Busca.
+        if btn is None:
+            source = "busca"
+            btn = search_and_play(win, name)
+        if btn is None:
+            raise SpotifyAutomationError(f'Playlist "{name}" não encontrada na biblioteca nem na busca.')
+
+        if os.environ.get("SPOTIFY_DRY_RUN"):  # so para testar: acha o botao mas nao clica
+            return {"ok": True, "dry": True, "source": source, "button": btn.element_info.name}
+        press(btn)
+        # confirma que comecou a tocar (o botao do player vira "Pausar")
+        playing = False
+        end = min(time.monotonic() + 3.5, DEADLINE)
+        while time.monotonic() < end:
+            if is_playing(win):
+                playing = True
+                break
+            time.sleep(0.5)
+        return {"ok": True, "source": source, "playing": playing}
+    finally:
+        if was_minimized:
+            try:
+                win.minimize()
+            except Exception:
+                pass
 
 
 def main():
     if len(sys.argv) != 2 or not sys.argv[1].strip():
         print(json.dumps({"ok": False, "error": "Informe o nome da playlist."}))
         return 2
-    playlist = sys.argv[1].strip()
+    name = sys.argv[1].strip()
     try:
-        play(playlist)
+        result = play(name)
     except SpotifyAutomationError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1
@@ -154,7 +230,7 @@ def main():
     except Exception as exc:  # noqa: BLE001 - qualquer falha de UI vira erro claro
         print(json.dumps({"ok": False, "error": f"Falha na automação do Spotify: {exc}"}, ensure_ascii=False))
         return 1
-    print(json.dumps({"ok": True}))
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

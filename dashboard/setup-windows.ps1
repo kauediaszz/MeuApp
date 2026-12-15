@@ -24,6 +24,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Source = $PSScriptRoot
+# Identificador que o Chrome da ao app: "Chrome.<host>_/.<pasta do perfil>.<perfil>". A pasta do perfil
+# (...\Meuapp\app) precisa ser a mesma usada no start.bat.
+$AppUserModelId = 'Chrome.127.0.0.1_/.app.Default'
 
 function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Need($cmd, $hint) {
@@ -106,6 +109,10 @@ if (-not $SkipShortcut) {
   $icon = Join-Path $Target 'assets\meuapp.ico'
   if (Test-Path $icon) { $sc.IconLocation = $icon }
   $sc.Save()
+  # Mesmo identificador da janela do app (Chrome com perfil proprio): o Windows junta a janela com o
+  # icone fixado e nao fixa mais o "Google Chrome" com a foto da sua conta.
+  . (Join-Path $PSScriptRoot 'tools\set-shortcut-appid.ps1')
+  Set-ShortcutAppId -Path $lnk -AppId $AppUserModelId
   Write-Host "Atalho criado: $lnk"
 }
 

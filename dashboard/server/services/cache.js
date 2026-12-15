@@ -5,7 +5,7 @@ export function emptyCache() {
   return {
     updatedAt: null,
     jobs: [],
-    jobsMeta: { error: null, grounded: null, configured: false },
+    jobsMeta: { error: null, configured: true, sources: [], checkedAt: null },
     news: {},
     newsErrors: {},
     lastPlaylist: '',

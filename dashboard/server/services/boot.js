@@ -5,12 +5,11 @@
 const STEPS = [
   { id: 'storage', label: 'Preparando arquivos de dados' },
   { id: 'tasks', label: 'Verificando a virada do dia' },
-  { id: 'trello', label: 'Abrindo o Trello' },
   { id: 'news', label: 'Buscando notícias' },
   { id: 'jobs', label: 'Buscando vagas de TI' },
 ];
 
-export function createBoot({ config, bus, cache, tasks, launcher, refresher, logger }) {
+export function createBoot({ config, bus, cache, tasks, refresher, logger }) {
   const state = {
     done: false,
     maxWaitMs: config.boot.maxWaitMs,
@@ -45,11 +44,6 @@ export function createBoot({ config, bus, cache, tasks, launcher, refresher, log
     });
     await guarded('tasks', async () => {
       await tasks.getState();
-    });
-    await guarded('trello', async () => {
-      // R3.1: so na inicializacao do backend; o cron nunca reabre.
-      const opened = await launcher.openUrl(config.trelloUrl);
-      return opened ? '' : 'Abertura automática desativada neste ambiente';
     });
     await refresher.run({
       reason: 'boot',

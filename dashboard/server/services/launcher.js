@@ -1,7 +1,23 @@
 import { spawn } from 'node:child_process';
+import { ValidationError } from './tasks.js';
+
+/** So http/https, sem usuario:senha, tamanho razoavel. Retorna o link normalizado ou null. */
+export function safeExternalUrl(raw) {
+  if (typeof raw !== 'string' || raw.length > 2000) return null;
+  let u;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.username || u.password) return null;
+  return u.href;
+}
 
 /**
- * Abre URLs e programas locais. Nunca usa shell com texto vindo do usuario:
+ * Executa programas locais (Kiro, Terminal Ubuntu) SOMENTE a pedido do usuario, por clique.
+ * O sistema nao abre paginas externas sozinho. Nunca usa shell com texto vindo do usuario:
  * comando e argumentos vem sempre da config (R8.4).
  */
 export function createLauncher({ config, logger, spawnImpl = spawn }) {
@@ -23,14 +39,21 @@ export function createLauncher({ config, logger, spawnImpl = spawn }) {
     });
   }
 
-  /** Abre a URL no navegador padrao. Retorna false se a abertura estiver desativada. */
-  async function openUrl(url) {
-    if (!/^https?:\/\//i.test(url)) throw new Error('URL inválida.');
+  /**
+   * Abre um link http(s) no navegador do usuario (o padrao do Windows, hoje o Opera GX; ou o
+   * EXTERNAL_BROWSER, se configurado). So acontece quando o usuario clica num link no painel.
+   * Retorna false quando a abertura esta desativada (fora do Windows).
+   */
+  async function openExternal(raw) {
+    const url = safeExternalUrl(raw);
+    if (!url) throw new ValidationError('Link inválido. Só http e https.');
     if (!config.launchEnabled) {
-      logger.info(`(launch desativado) abriria ${url}`);
+      logger.info('(launch desativado) abriria um link externo');
       return false;
     }
-    await run('rundll32.exe', ['url.dll,FileProtocolHandler', url]);
+    // Sem shell: o link vai como argumento unico. windowsHide:false para a janela do navegador aparecer.
+    if (config.externalBrowser) await run(config.externalBrowser, [url], { windowsHide: false });
+    else await run('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: false });
     return true;
   }
 
@@ -47,5 +70,5 @@ export function createLauncher({ config, logger, spawnImpl = spawn }) {
     return { found: true, launched: true };
   }
 
-  return { openUrl, runShortcut };
+  return { runShortcut, openExternal };
 }

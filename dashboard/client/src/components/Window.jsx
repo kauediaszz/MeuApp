@@ -66,7 +66,9 @@ export default function Window({ id, title, area, controls = 'right', className 
             </header>
             {!collapsed && (
               <>
-                <div className={`win-body ${bodyClassName}`}>{children}</div>
+                <div className={`win-body ${bodyClassName}`}>
+                  {typeof children === 'function' ? children({ maximized }) : children}
+                </div>
                 <footer className="win-foot" aria-hidden="true">
                   <span>&lt;</span>
                   <i />

@@ -1,0 +1,14 @@
+[
+  { "id": "base", "name": "Base Exchange", "type": "lever", "board": "base-flowa" },
+  { "id": "stone", "name": "Stone", "type": "greenhouse", "board": "stone" },
+  { "id": "brq", "name": "BRQ", "type": "inhire", "tenant": "brq" },
+  { "id": "primeup", "name": "PrimeUp", "type": "jazzhr", "url": "https://primeup.applytojob.com/apply" },
+  { "id": "lemobs", "name": "Lemobs", "type": "page", "url": "https://lemobs.com.br/en/about-us/work-with-us/" },
+  { "id": "programathor", "name": "ProgramaThor", "type": "rss", "url": "https://programathor.com.br/jobs.rss" },
+
+  { "id": "radix", "name": "Radix", "type": "page", "url": "", "enabled": false, "note": "Página de vagas oficial ainda não encontrada (radixeng.com.br/carreiras deu 404)." },
+  { "id": "elumini", "name": "Elumini", "type": "page", "url": "", "enabled": false, "note": "Site elumini.com.br não respondeu. Vagas divulgadas no Linktree EluminiOportunidades." },
+  { "id": "bridge", "name": "Bridge & Co", "type": "page", "url": "", "enabled": false, "note": "Página de vagas ainda não encontrada (bridgeconsulting.com.br/carreiras deu 404)." },
+  { "id": "bradesco-seguros", "name": "Bradesco Seguros", "type": "page", "url": "", "enabled": false, "note": "Página de trabalhe conosco é institucional; falta achar o portal de vagas." },
+  { "id": "rededor", "name": "Rede D'Or", "type": "page", "url": "https://tecnologiarededor.gupy.io/", "enabled": false, "note": "Usa Gupy. Desativada até você confirmar se pode ler a página da própria empresa." }
+]

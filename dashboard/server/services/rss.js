@@ -11,10 +11,40 @@ const asArray = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? 
 const text = (v) => {
   if (v === undefined || v === null) return '';
   if (typeof v === 'object') return text(v['#text']);
-  return String(v).trim();
+  return decodeEntities(String(v).trim());
 };
 
-/** Interpreta RSS 2.0 ou Atom. Retorna itens { title, source, publishedAt, url }. */
+const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const normText = (s) => s.toLowerCase().replace(/[^a-z0-9\u00c0-\u017f]+/g, ' ').trim();
+
+/** Decodifica entidades numericas (&#8220;), hexadecimais (&#x201C;) e as nomeadas comuns. */
+export function decodeEntities(s) {
+  const safe = (n) => {
+    try {
+      return String.fromCodePoint(n);
+    } catch {
+      return '';
+    }
+  };
+  return String(s)
+    .replace(/&#(\d+);/g, (_, n) => safe(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => safe(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, n) => HTML_ENTITIES[n.toLowerCase()] ?? m);
+}
+
+/**
+ * Resumo curto do item (sem HTML). Vazio quando o feed so repete o titulo,
+ * como faz o Google News.
+ */
+export function summaryOf(raw, title) {
+  const plain = decodeEntities(text(raw).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  if (!plain) return '';
+  const head = normText(title).slice(0, 30);
+  if (head && normText(plain).startsWith(head)) return '';
+  return plain.length > 200 ? `${plain.slice(0, 199).trimEnd()}…` : plain;
+}
+
+/** Interpreta RSS 2.0 ou Atom. Retorna itens { title, source, summary, publishedAt, url }. */
 export function parseFeed(xml, fallbackSource = '') {
   const doc = parser.parse(xml);
   const channel = doc?.rss?.channel;
@@ -30,6 +60,7 @@ export function parseFeed(xml, fallbackSource = '') {
       items.push({
         title,
         source: text(it.source) || feedTitle,
+        summary: summaryOf(it.description || it['content:encoded'], title),
         publishedAt: Number.isNaN(date.getTime()) ? null : date.toISOString(),
         url,
       });
@@ -50,6 +81,7 @@ export function parseFeed(xml, fallbackSource = '') {
       items.push({
         title,
         source: feedTitle,
+        summary: summaryOf(e.summary || e.content, title),
         publishedAt: Number.isNaN(date.getTime()) ? null : date.toISOString(),
         url,
       });
@@ -89,26 +121,61 @@ export function dedupeAndSort(items, limit = Infinity) {
   return out.slice(0, limit);
 }
 
-export async function fetchFeed(url, { timeoutMs = 15000, fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { 'User-Agent': 'Mozilla/5.0 (Meuapp Dashboard)', Accept: 'application/rss+xml, application/xml, text/xml, */*' },
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Baixa um feed. Em 429/5xx tenta de novo (3 tentativas no total) esperando 2 s e depois 6 s,
+ * porque o Google News limita quando muitas consultas chegam juntas.
+ */
+export async function fetchFeed(url, { timeoutMs = 15000, fetchImpl = fetch, retryDelaysMs = [2000, 6000], sleep = defaultSleep } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await fetchImpl(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'User-Agent': 'Mozilla/5.0 (Meuapp Dashboard)', Accept: 'application/rss+xml, application/xml, text/xml, */*' },
+    });
+    if (res.ok) return parseFeed(await res.text());
+    if (!RETRY_STATUS.has(res.status) || attempt >= retryDelaysMs.length) throw new Error(`HTTP ${res.status}`);
+    await sleep(retryDelaysMs[attempt]);
+  }
+}
+
+/** Limita quantas tarefas assincronas rodam ao mesmo tempo. */
+export function createLimiter(max) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= max || queue.length === 0) return;
+    active += 1;
+    const { fn, resolve, reject } = queue.shift();
+    fn().then(resolve, reject).finally(() => {
+      active -= 1;
+      next();
+    });
+  };
+  return (fn) => new Promise((resolve, reject) => {
+    queue.push({ fn, resolve, reject });
+    next();
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return parseFeed(await res.text());
 }
 
 /**
  * Busca todos os topicos. Falha em uma fonte nao afeta as outras (R7.4).
+ * No maximo `concurrency` downloads ao mesmo tempo, para nao tomar 429 do Google News.
  * Retorna { news: {key: items[]}, errors: {key: mensagem} }.
  */
-export async function collectNews(topics, { limit = 12, timeoutMs, fetchImpl, previous = {} } = {}) {
+export async function collectNews(topics, { limit = 12, timeoutMs, fetchImpl, previous = {}, concurrency = 4, retryDelaysMs, sleep } = {}) {
   const news = {};
   const errors = {};
+  const limited = createLimiter(concurrency);
   await Promise.all(
     topics.map(async (topic) => {
-      const results = await Promise.allSettled(topic.feeds.map((u) => fetchFeed(u, { timeoutMs, fetchImpl })));
-      const ok = results.filter((r) => r.status === 'fulfilled').flatMap((r) => r.value);
+      const results = await Promise.allSettled(topic.feeds.map((u) => limited(() => fetchFeed(u, { timeoutMs, fetchImpl, retryDelaysMs, sleep }))));
+      // perFeed: pega so os N mais recentes de CADA fonte antes de juntar, para uma fonte
+      // que publica muito nao dominar o topico.
+      const ok = results
+        .filter((r) => r.status === 'fulfilled')
+        .flatMap((r) => (topic.perFeed ? dedupeAndSort(r.value, topic.perFeed) : r.value));
       const failed = results.filter((r) => r.status === 'rejected');
       if (ok.length) news[topic.key] = dedupeAndSort(ok, limit);
       else news[topic.key] = previous[topic.key] || []; // mantem o ultimo resultado bom

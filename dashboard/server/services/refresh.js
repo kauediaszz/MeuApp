@@ -1,38 +1,37 @@
-import { fetchJobs } from './gemini.js';
 import { collectNews } from './rss.js';
-import { todayInTz } from '../lib/dates.js';
+import { collectJobs, loadCompanies } from './sources/index.js';
 
 /**
  * Rotina de coleta (vagas + noticias). Tem trava em memoria: se ja ha uma
  * execucao em andamento, novos disparos sao ignorados (R5.4).
  */
-export function createRefresher({ config, cache, bus, logger, fetchImpl = fetch }) {
+export function createRefresher({ config, cache, bus, logger, fetchImpl = fetch, sleep }) {
   let running = false;
 
-  async function collectJobs(onStep) {
-    if (!config.gemini.apiKey) {
-      onStep?.('jobs', 'skipped', 'Chave do Gemini não configurada');
-      await cache.update((c) => ({
-        jobsMeta: { ...c.jobsMeta, configured: false, error: null },
-      }));
-      return;
-    }
+  async function collectJobsStep(onStep) {
     onStep?.('jobs', 'running');
     try {
-      const { jobs, grounded } = await fetchJobs({
-        config: config.gemini,
-        profile: config.jobProfile,
-        fetchImpl,
-        today: todayInTz(config.timezone),
+      const companies = await loadCompanies(config.companiesFile);
+      const previous = (await cache.get()).jobs;
+      const { jobs, sources } = await collectJobs({ companies, config, previousJobs: previous, fetchImpl, sleep, logger });
+      const active = sources.filter((s) => s.status !== 'disabled' && s.status !== 'skipped');
+      const failed = active.filter((s) => s.status === 'error');
+      const allFailed = active.length > 0 && failed.length === active.length;
+      await cache.update({
+        jobs,
+        jobsMeta: {
+          configured: true,
+          sources,
+          checkedAt: new Date().toISOString(),
+          error: allFailed ? 'Nenhuma fonte de vagas respondeu.' : null,
+        },
       });
-      await cache.update({ jobs, jobsMeta: { configured: true, error: null, grounded } });
-      onStep?.('jobs', 'done', `${jobs.length} vagas`);
+      const detail = `${jobs.length} vagas`.concat(failed.length ? `, ${failed.length} fonte(s) com problema` : '');
+      onStep?.('jobs', allFailed ? 'error' : 'done', detail);
     } catch (err) {
-      // Mantem o ultimo resultado valido em cache (R6.2).
+      // Mantem o ultimo resultado valido em cache.
       logger.error('Falha ao buscar vagas', err);
-      await cache.update((c) => ({
-        jobsMeta: { ...c.jobsMeta, configured: true, error: err.message },
-      }));
+      await cache.update((c) => ({ jobsMeta: { ...c.jobsMeta, error: err.message } }));
       onStep?.('jobs', 'error', err.message);
     }
   }
@@ -45,6 +44,7 @@ export function createRefresher({ config, cache, bus, logger, fetchImpl = fetch 
         limit: config.news.perTopicLimit,
         timeoutMs: config.news.timeoutMs,
         fetchImpl,
+        sleep,
         previous,
       });
       await cache.update({ news, newsErrors: errors });
@@ -65,7 +65,7 @@ export function createRefresher({ config, cache, bus, logger, fetchImpl = fetch 
     bus.emit('refresh', { state: 'start', reason });
     logger.info(`Coleta iniciada (${reason}).`);
     try {
-      await Promise.all([collectNewsStep(onStep), collectJobs(onStep)]);
+      await Promise.all([collectNewsStep(onStep), collectJobsStep(onStep)]);
       await cache.update({ updatedAt: new Date().toISOString() });
       bus.emit('refresh', { state: 'done', reason });
       logger.info('Coleta concluída.');

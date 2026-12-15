@@ -137,33 +137,68 @@ async function callGemini({ config, prompt, grounded, fetchImpl }) {
   return responseText(await res.json());
 }
 
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+export const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
- * Busca vagas. Uma nova tentativa se o JSON vier invalido (R6.2).
+ * Ate 3 tentativas (1 + uma por intervalo em config.retryDelaysMs) quando o Gemini
+ * esta sobrecarregado (503/5xx) ou limita a taxa (429). Mesma tecnica do projeto da dieta.
+ * Excecao: 429 COM grounding e cota da busca; esperar nao resolve (testado), entao
+ * o erro sobe na hora e o fallback sem busca assume.
+ */
+export async function callWithRetry({ config, prompt, grounded, fetchImpl, sleep, logger }) {
+  const delays = config.retryDelaysMs ?? [5000, 15000];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await callGemini({ config, prompt, grounded, fetchImpl });
+    } catch (err) {
+      const transient = err instanceof GeminiError && RETRYABLE_STATUS.has(err.status) && !(grounded && err.status === 429);
+      if (!transient || attempt >= delays.length) {
+        if (transient && err instanceof GeminiError) err.retryable = false; // tentativas esgotadas
+        throw err;
+      }
+      logger?.warn(`Gemini HTTP ${err.status}; nova tentativa ${attempt + 2}/${delays.length + 1} em ${delays[attempt] / 1000}s.`);
+      await sleep(delays[attempt]);
+    }
+  }
+}
+
+/**
+ * Busca vagas. Uma nova tentativa se o JSON vier invalido (R6.2) e novas
+ * tentativas espacadas em 429/503 (callWithRetry).
  * Se o grounding for recusado (HTTP 400) ou sem cota (HTTP 429), repete sem busca.
  * Retorna { jobs, grounded }.
  */
-export async function fetchJobs({ config, profile, fetchImpl = fetch, today }) {
+export async function fetchJobs({ config, profile, fetchImpl = fetch, today, sleep = defaultSleep, logger }) {
   if (!config.apiKey) throw new GeminiError('GEMINI_API_KEY não configurada no .env.');
   const prompt = buildPrompt(profile, today);
   let grounded = config.grounding;
   let lastError;
+  let invalidReplies = 0; // R6.2: resposta invalida repete uma unica vez
+  let fellBack = false;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (invalidReplies >= 2) break;
     try {
-      const text = await callGemini({ config, prompt, grounded, fetchImpl });
+      const text = await callWithRetry({ config, prompt, grounded, fetchImpl, sleep, logger });
       const parsed = validateJobs(extractJson(text), profile.maxResults);
       if (parsed.ok) return { jobs: parsed.jobs, grounded };
+      invalidReplies += 1;
       lastError = new GeminiError(parsed.error, { retryable: true });
     } catch (err) {
-      if (err instanceof GeminiError && grounded && (err.status === 400 || err.status === 429)) {
-        // Plano sem grounding (400) ou sem cota de busca (429): tenta sem busca.
+      if (err instanceof GeminiError && grounded && !fellBack && (err.status === 400 || err.status === 429)) {
+        fellBack = true;
         grounded = false;
         lastError = err;
         continue;
       }
-      if (err instanceof GeminiError && !err.retryable) throw err;
+      // Erro HTTP definitivo (401/403/404, ou 429/5xx apos as 3 tentativas): sobe direto.
+      if (err instanceof GeminiError && err.status && !err.retryable) throw err;
+      // Resposta vazia, bloqueada ou JSON invalido: conta como resposta invalida.
+      invalidReplies += 1;
       lastError = err instanceof GeminiError ? err : new GeminiError(`Resposta inválida: ${err.message}`, { retryable: true });
     }
   }
   throw lastError;
 }
+

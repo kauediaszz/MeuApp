@@ -4,6 +4,10 @@ import { api } from './api.js';
 import { pickGreeting } from './data/greetings.js';
 import { useDashboard } from './hooks/useDashboard.js';
 import { useTasks } from './hooks/useTasks.js';
+import { useApplied } from './hooks/useApplied.js';
+import { useBoard } from './hooks/useBoard.js';
+import { useExternalLinks } from './hooks/useExternalLinks.js';
+import { useAppFullscreen } from './hooks/useFullscreen.js';
 import { useServerEvents } from './hooks/useServerEvents.js';
 import Window, { WindowsContext, windowItem } from './components/Window.jsx';
 import Popup from './components/Popup.jsx';
@@ -16,6 +20,9 @@ import News from './components/News.jsx';
 import { SpotifyPanel, SpotifyPopup } from './components/Spotify.jsx';
 import Shortcuts from './components/Shortcuts.jsx';
 import DailyCheck from './components/DailyCheck.jsx';
+import Weather from './components/Weather.jsx';
+import Teams from './components/Teams.jsx';
+import Kanban from './components/Kanban.jsx';
 import Taskbar from './components/Taskbar.jsx';
 
 const TITLES = {
@@ -26,6 +33,9 @@ const TITLES = {
   links: 'Atalhos rápidos',
   spotify: 'Spotify',
   daily: 'Check Diário',
+  weather: 'Tempo no Rio',
+  teams: 'Times',
+  kanban: 'Projetos & Clientes',
 };
 
 const MIN_LOADING_MS = 1800;
@@ -43,7 +53,7 @@ function Bye() {
         <div className="win-body xp-body">
           <div className="xp-brand">
             <h1>Até amanhã!</h1>
-            <p>O app foi encerrado por hoje. Pode fechar esta janela.</p>
+            <p>O app foi encerrado por hoje. Pode fechar esta janela (Alt+F4).</p>
           </div>
         </div>
       </div>
@@ -54,9 +64,15 @@ function Bye() {
 export default function App() {
   const dash = useDashboard();
   const tasks = useTasks();
+  const applied = useApplied();
+  const board = useBoard();
+  useExternalLinks();
+  const appFullscreen = useAppFullscreen();
+  const [media, setMedia] = useState(null);
   const { boot, connected } = useServerEvents({
     onRefresh: dash.onRefreshEvent,
     onTasks: tasks.load,
+    onMedia: setMedia,
   });
 
   // ---- tela de carregamento ----
@@ -149,11 +165,21 @@ export default function App() {
               </Window>
 
               <Window id="jobs" title={TITLES.jobs} area="jobs" controls="dots" bodyClassName="scroll">
-                <Jobs data={dash.data} refreshing={dash.refreshing} onRetry={dash.refresh} />
+                {({ maximized }) => (
+                  <Jobs data={dash.data} refreshing={dash.refreshing} onRetry={dash.refresh} applied={applied} maximized={maximized} />
+                )}
               </Window>
 
               <Window id="news" title={TITLES.news} area="news" controls="right" bodyClassName="scroll">
                 <News data={dash.data} refreshing={dash.refreshing} onRetry={dash.refresh} />
+              </Window>
+
+              <Window id="weather" title={TITLES.weather} area="weather" controls="left">
+                <Weather />
+              </Window>
+
+              <Window id="teams" title={TITLES.teams} area="teams" controls="dots">
+                <Teams />
               </Window>
 
               <Window id="links" title={TITLES.links} area="links" controls="left">
@@ -161,21 +187,25 @@ export default function App() {
               </Window>
 
               <Window id="spotify" title={TITLES.spotify} area="spot" controls="dots">
-                <SpotifyPanel lastPlaylist={dash.data?.lastPlaylist} />
+                <SpotifyPanel lastPlaylist={dash.data?.lastPlaylist} quick={dash.data?.quickPlaylists} media={media} />
               </Window>
 
               <Window id="daily" title={TITLES.daily} area="daily" controls="right">
                 <DailyCheck tasks={tasks} />
               </Window>
+
+              <Window id="kanban" title={TITLES.kanban} area="kanban" controls="right">
+                <Kanban board={board} />
+              </Window>
             </motion.main>
 
-            <Taskbar hidden={hidden} titles={TITLES} onRestore={show} online={connected} onQuit={() => setPopup('quit')} />
+            <Taskbar hidden={hidden} titles={TITLES} onRestore={show} online={connected} onQuit={() => setPopup('quit')} fullscreen={appFullscreen} />
           </>
         )}
 
         <AnimatePresence>
           {popup === 'greeting' && <GreetingPopup key="greeting" phrase={phrase} day={day} onClose={() => setPopup('spotify')} />}
-          {popup === 'spotify' && <SpotifyPopup key="spotify" lastPlaylist={dash.data?.lastPlaylist} onClose={() => setPopup(null)} />}
+          {popup === 'spotify' && <SpotifyPopup key="spotify" lastPlaylist={dash.data?.lastPlaylist} quick={dash.data?.quickPlaylists} onClose={() => setPopup(null)} />}
           {popup === 'quit' && (
             <Popup key="quit" title="Fechar o app por hoje?" onClose={() => setPopup(null)} width={440}>
               <p className="popup-phrase small">

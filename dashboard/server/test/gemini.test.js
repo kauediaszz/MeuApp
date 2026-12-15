@@ -102,9 +102,36 @@ describe('fetchJobs', () => {
     expect(r.grounded).toBe(false);
     expect(r.jobs).toHaveLength(1);
 
+    // sem grounding, 429 e tratado como limite de taxa: 3 tentativas e depois erro
     const only429 = vi.fn().mockResolvedValue(quota);
-    await expect(fetchJobs({ config, profile, fetchImpl: only429 })).rejects.toThrow(/429/);
-    expect(only429).toHaveBeenCalledTimes(1);
+    await expect(fetchJobs({ config, profile, fetchImpl: only429, sleep: async () => {} })).rejects.toThrow(/429/);
+    expect(only429).toHaveBeenCalledTimes(3);
+  });
+
+  it('503 passageiro: ate 3 tentativas com esperas de 5s e 15s e depois sucesso', async () => {
+    const down = { ok: false, status: 503, json: async () => ({ error: { message: 'overloaded' } }) };
+    const fetchImpl = vi.fn().mockResolvedValueOnce(down).mockResolvedValueOnce(down).mockResolvedValueOnce(geminiReply(JSON.stringify([job(5)])));
+    const sleep = vi.fn(async () => {});
+    const r = await fetchJobs({ config, profile, fetchImpl, sleep });
+    expect(r.jobs[0].title).toBe('Dev 5');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([5000, 15000]);
+  });
+
+  it('503 persistente: desiste depois de 3 tentativas, sem repetir tudo de novo', async () => {
+    const down = { ok: false, status: 503, json: async () => ({ error: { message: 'overloaded' } }) };
+    const fetchImpl = vi.fn().mockResolvedValue(down);
+    await expect(fetchJobs({ config, profile, fetchImpl, sleep: async () => {} })).rejects.toThrow(/503/);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('429 com grounding nao espera: vai direto para o fallback sem busca', async () => {
+    const quota = { ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) };
+    const fetchImpl = vi.fn().mockResolvedValueOnce(quota).mockResolvedValueOnce(geminiReply(JSON.stringify([job(6)])));
+    const sleep = vi.fn(async () => {});
+    const r = await fetchJobs({ config: { ...config, grounding: true }, profile, fetchImpl, sleep });
+    expect(r.grounded).toBe(false);
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it('grounding recusado (400): repete sem busca', async () => {

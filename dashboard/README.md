@@ -17,7 +17,7 @@ Copia o código, instala dependências, gera o build, cria o `.venv` do Spotify 
 
 ## Uso
 
-- Clique no atalho: sobe o backend (se ainda não estiver rodando), abre o Chrome em modo `--app` e o Trello.
+- Clique no atalho: sobe o backend (se ainda não estiver rodando), abre o Chrome em modo `--app` com o dashboard, **em tela cheia** (como um jogo). F11 entra e sai; ALT+TAB troca de janela; ALT+F4 fecha a janela. Para abrir em janela comum, ponha `APP_FULLSCREEN=0` no `.env`. O app não abre nenhuma página externa sozinho (Trello, etc.): só por clique seu.
 - O backend fica residente. Para encerrar: botão **Fechar o app por hoje** (barra inferior).
 - Tela de carregamento: `BOOT_MAX_WAIT_MS=20000` libera o painel em até 20 s (testes). Use `0` na versão final para esperar tudo.
 

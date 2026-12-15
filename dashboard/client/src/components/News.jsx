@@ -58,6 +58,7 @@ export default function News({ data, refreshing, onRetry }) {
               {items.map((n) => (
                 <motion.li key={n.url} className="card" variants={card}>
                   <a href={n.url} target="_blank" rel="noopener noreferrer" className="card-title">{n.title}</a>
+                  {n.summary && <p className="card-text">{n.summary}</p>}
                   <p className="card-meta">{[n.source, fmt(n.publishedAt)].filter(Boolean).join(' · ')}</p>
                 </motion.li>
               ))}
